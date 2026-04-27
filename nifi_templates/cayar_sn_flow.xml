@@ -1,0 +1,526 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  cayar_sn_flow.xml — Template NiFi Cayar-SN
+  UADB Master 2 Big Data & IA | 2025-2026
+
+  Flux d'ingestion multi-sources vers Kafka :
+    Source 1 : Météo marine simulée (ANACIM) → cayar_meteo_raw
+    Source 2 : Captures pirogues (GPS) → cayar_captures_raw
+    Source 3 : Stocks halieutiques (CRODT) → cayar_stocks_raw
+
+  Import : NiFi UI → Upload Template → Instanciate Template
+  URL     : http://localhost:8081 | admin / CayarSN2025!
+-->
+<template encoding-version="1.0">
+  <description>Pipeline NiFi Cayar-SN — 3 sources vers Kafka (ANACIM + GPS + CRODT)</description>
+  <name>cayar_sn_flow</name>
+  <groupId>cayar-sn-uadb-2025</groupId>
+
+  <snippet>
+    <processGroups>
+
+      <!-- ════════════════════════════════════════════════════
+           GROUPE 1 : Météo Marine ANACIM → cayar_meteo_raw
+           ════════════════════════════════════════════════════ -->
+      <processGroups>
+        <id>pg-meteo-anacim</id>
+        <name>Source 1 - Météo ANACIM</name>
+        <position><x>100</x><y>100</y></position>
+
+        <processors>
+          <!-- Générateur de données météo (simule l'API ANACIM) -->
+          <processor>
+            <id>gen-meteo-001</id>
+            <name>GenerateMétéoANACIM</name>
+            <type>org.apache.nifi.processors.standard.GenerateFlowFile</type>
+            <position><x>50</x><y>50</y></position>
+            <config>
+              <schedulingPeriod>5 sec</schedulingPeriod>
+              <schedulingStrategy>TIMER_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>File Size</name>
+                  <value>0 B</value>
+                </property>
+                <property>
+                  <name>Batch Size</name>
+                  <value>7</value>
+                </property>
+                <property>
+                  <name>Data Format</name>
+                  <value>Text</value>
+                </property>
+                <property>
+                  <name>Unique FlowFiles</name>
+                  <value>true</value>
+                </property>
+                <property>
+                  <name>Custom Text</name>
+                  <value>{"zone":"CAYAR","vent_noeuds":12.5,"houle_metres":1.3,"temp_eau_celsius":23.5,"visibilite_km":15.0,"direction_vent":"NNE","pression_hpa":1013.2,"latitude":14.92,"longitude":-17.16,"timestamp":"${now():format('yyyy-MM-dd''T''HH:mm:ss''Z''')}"}</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+
+          <!-- Transformation : injection des variables dynamiques par zone -->
+          <processor>
+            <id>update-meteo-001</id>
+            <name>UpdateMétéoAttributes</name>
+            <type>org.apache.nifi.processors.attributes.UpdateAttribute</type>
+            <position><x>50</x><y>200</y></position>
+            <config>
+              <schedulingPeriod>0 sec</schedulingPeriod>
+              <schedulingStrategy>EVENT_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>kafka.topic</name>
+                  <value>cayar_meteo_raw</value>
+                </property>
+                <property>
+                  <name>source.system</name>
+                  <value>ANACIM</value>
+                </property>
+                <property>
+                  <name>data.type</name>
+                  <value>meteo_marine</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+
+          <!-- Publication vers Kafka -->
+          <processor>
+            <id>publish-meteo-001</id>
+            <name>PublishKafka-MétéoRaw</name>
+            <type>org.apache.nifi.processors.kafka.pubsub.PublishKafka_2_6</type>
+            <position><x>50</x><y>350</y></position>
+            <config>
+              <schedulingPeriod>0 sec</schedulingPeriod>
+              <schedulingStrategy>EVENT_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>bootstrap.servers</name>
+                  <value>kafka:9092</value>
+                </property>
+                <property>
+                  <name>topic</name>
+                  <value>cayar_meteo_raw</value>
+                </property>
+                <property>
+                  <name>acks</name>
+                  <value>all</value>
+                </property>
+                <property>
+                  <name>compression.type</name>
+                  <value>gzip</value>
+                </property>
+                <property>
+                  <name>message key field</name>
+                  <value>zone</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+        </processors>
+
+        <connections>
+          <connection>
+            <id>conn-gen-update-meteo</id>
+            <sourceId>gen-meteo-001</sourceId>
+            <destinationId>update-meteo-001</destinationId>
+            <selectedRelationships>
+              <relationship>success</relationship>
+            </selectedRelationships>
+          </connection>
+          <connection>
+            <id>conn-update-publish-meteo</id>
+            <sourceId>update-meteo-001</sourceId>
+            <destinationId>publish-meteo-001</destinationId>
+            <selectedRelationships>
+              <relationship>success</relationship>
+            </selectedRelationships>
+          </connection>
+          <connection>
+            <id>conn-publish-meteo-failure</id>
+            <sourceId>publish-meteo-001</sourceId>
+            <destinationId>publish-meteo-001</destinationId>
+            <selectedRelationships>
+              <relationship>failure</relationship>
+            </selectedRelationships>
+            <backPressureDataSizeThreshold>1 GB</backPressureDataSizeThreshold>
+            <backPressureObjectThreshold>10000</backPressureObjectThreshold>
+          </connection>
+        </connections>
+      </processGroups>
+
+      <!-- ════════════════════════════════════════════════════
+           GROUPE 2 : Captures Pirogues GPS → cayar_captures_raw
+           ════════════════════════════════════════════════════ -->
+      <processGroups>
+        <id>pg-captures-gps</id>
+        <name>Source 2 - Captures GPS Pirogues</name>
+        <position><x>500</x><y>100</y></position>
+
+        <processors>
+          <!-- Générateur de captures (simule les données GPS des pirogues) -->
+          <processor>
+            <id>gen-capture-001</id>
+            <name>GenerateCapturesGPS</name>
+            <type>org.apache.nifi.processors.standard.GenerateFlowFile</type>
+            <position><x>50</x><y>50</y></position>
+            <config>
+              <schedulingPeriod>8 sec</schedulingPeriod>
+              <schedulingStrategy>TIMER_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>Batch Size</name>
+                  <value>3</value>
+                </property>
+                <property>
+                  <name>Data Format</name>
+                  <value>Text</value>
+                </property>
+                <property>
+                  <name>Unique FlowFiles</name>
+                  <value>true</value>
+                </property>
+                <property>
+                  <name>Custom Text</name>
+                  <!-- NOTE: pirogue_id et nom_patron sont des PII
+                       Ils seront anonymisés par la Privacy Layer Spark -->
+                  <value>{"pirogue_id":"PIR_DEMO0001","nom_patron":"Patron_Demo","zone":"JOAL","espece":"SARDINELLE","capture_kg":285.5,"duree_mer_h":9.0,"latitude":14.16,"longitude":-16.85,"engin_peche":"FILET_TOURNANT","nb_pecheurs":7,"timestamp":"${now():format('yyyy-MM-dd''T''HH:mm:ss''Z''')}"}</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+
+          <!-- Validation légère : filtre les messages mal formés -->
+          <processor>
+            <id>validate-capture-001</id>
+            <name>ValidateCaptureJSON</name>
+            <type>org.apache.nifi.processors.standard.ValidateRecord</type>
+            <position><x>50</x><y>200</y></position>
+            <config>
+              <schedulingPeriod>0 sec</schedulingPeriod>
+              <schedulingStrategy>EVENT_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>Record Reader</name>
+                  <value>JsonTreeReader</value>
+                </property>
+                <property>
+                  <name>Record Writer</name>
+                  <value>JsonRecordSetWriter</value>
+                </property>
+                <property>
+                  <name>Allow Extra Fields</name>
+                  <value>true</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+
+          <!-- Attribution des métadonnées Kafka -->
+          <processor>
+            <id>update-capture-001</id>
+            <name>UpdateCaptureAttributes</name>
+            <type>org.apache.nifi.processors.attributes.UpdateAttribute</type>
+            <position><x>50</x><y>350</y></position>
+            <config>
+              <schedulingPeriod>0 sec</schedulingPeriod>
+              <schedulingStrategy>EVENT_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>kafka.topic</name>
+                  <value>cayar_captures_raw</value>
+                </property>
+                <property>
+                  <name>source.system</name>
+                  <value>GPS_PIROGUE</value>
+                </property>
+                <property>
+                  <name>privacy.level</name>
+                  <value>PII_RAW</value>
+                </property>
+                <property>
+                  <name>data.type</name>
+                  <value>capture_artisanale</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+
+          <!-- Publication vers Kafka -->
+          <processor>
+            <id>publish-capture-001</id>
+            <name>PublishKafka-CapturesRaw</name>
+            <type>org.apache.nifi.processors.kafka.pubsub.PublishKafka_2_6</type>
+            <position><x>50</x><y>500</y></position>
+            <config>
+              <schedulingPeriod>0 sec</schedulingPeriod>
+              <schedulingStrategy>EVENT_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>bootstrap.servers</name>
+                  <value>kafka:9092</value>
+                </property>
+                <property>
+                  <name>topic</name>
+                  <value>cayar_captures_raw</value>
+                </property>
+                <property>
+                  <name>acks</name>
+                  <value>all</value>
+                </property>
+                <property>
+                  <name>compression.type</name>
+                  <value>gzip</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+        </processors>
+
+        <connections>
+          <connection>
+            <id>conn-gen-validate-capture</id>
+            <sourceId>gen-capture-001</sourceId>
+            <destinationId>validate-capture-001</destinationId>
+            <selectedRelationships>
+              <relationship>success</relationship>
+            </selectedRelationships>
+          </connection>
+          <connection>
+            <id>conn-validate-update-capture</id>
+            <sourceId>validate-capture-001</sourceId>
+            <destinationId>update-capture-001</destinationId>
+            <selectedRelationships>
+              <relationship>valid</relationship>
+            </selectedRelationships>
+          </connection>
+          <connection>
+            <id>conn-validate-invalid-capture</id>
+            <sourceId>validate-capture-001</sourceId>
+            <destinationId>validate-capture-001</destinationId>
+            <selectedRelationships>
+              <relationship>invalid</relationship>
+            </selectedRelationships>
+            <backPressureObjectThreshold>1000</backPressureObjectThreshold>
+          </connection>
+          <connection>
+            <id>conn-update-publish-capture</id>
+            <sourceId>update-capture-001</sourceId>
+            <destinationId>publish-capture-001</destinationId>
+            <selectedRelationships>
+              <relationship>success</relationship>
+            </selectedRelationships>
+          </connection>
+          <connection>
+            <id>conn-publish-capture-failure</id>
+            <sourceId>publish-capture-001</sourceId>
+            <destinationId>publish-capture-001</destinationId>
+            <selectedRelationships>
+              <relationship>failure</relationship>
+            </selectedRelationships>
+            <backPressureDataSizeThreshold>1 GB</backPressureDataSizeThreshold>
+          </connection>
+        </connections>
+      </processGroups>
+
+      <!-- ════════════════════════════════════════════════════
+           GROUPE 3 : Stocks CRODT (CSV) → cayar_stocks_raw
+           ════════════════════════════════════════════════════ -->
+      <processGroups>
+        <id>pg-stocks-crodt</id>
+        <name>Source 3 - Stocks CRODT/ISRA</name>
+        <position><x>900</x><y>100</y></position>
+
+        <processors>
+          <!-- Lecture des fichiers CSV de stocks CRODT depuis un répertoire partagé -->
+          <processor>
+            <id>get-stocks-001</id>
+            <name>GetFilesStocksCRODT</name>
+            <type>org.apache.nifi.processors.standard.GetFile</type>
+            <position><x>50</x><y>50</y></position>
+            <config>
+              <schedulingPeriod>1 hour</schedulingPeriod>
+              <schedulingStrategy>TIMER_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>Input Directory</name>
+                  <value>/opt/nifi/nifi-current/data/crodt</value>
+                </property>
+                <property>
+                  <name>File Filter</name>
+                  <value>stocks_.*\.csv</value>
+                </property>
+                <property>
+                  <name>Keep Source File</name>
+                  <value>true</value>
+                </property>
+                <property>
+                  <name>Recurse Subdirectories</name>
+                  <value>false</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+
+          <!-- Conversion CSV → JSON (une ligne CSV = un message Kafka) -->
+          <processor>
+            <id>convert-stocks-001</id>
+            <name>ConvertCSVtoJSON</name>
+            <type>org.apache.nifi.processors.standard.ConvertRecord</type>
+            <position><x>50</x><y>200</y></position>
+            <config>
+              <schedulingPeriod>0 sec</schedulingPeriod>
+              <schedulingStrategy>EVENT_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>Record Reader</name>
+                  <value>CSVReader</value>
+                </property>
+                <property>
+                  <name>Record Writer</name>
+                  <value>JsonRecordSetWriter</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+
+          <!-- Découpe en FlowFiles individuels (un enregistrement = un message) -->
+          <processor>
+            <id>split-stocks-001</id>
+            <name>SplitStocksRecord</name>
+            <type>org.apache.nifi.processors.standard.SplitRecord</type>
+            <position><x>50</x><y>350</y></position>
+            <config>
+              <schedulingPeriod>0 sec</schedulingPeriod>
+              <schedulingStrategy>EVENT_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>Record Reader</name>
+                  <value>JsonTreeReader</value>
+                </property>
+                <property>
+                  <name>Record Writer</name>
+                  <value>JsonRecordSetWriter</value>
+                </property>
+                <property>
+                  <name>Records Per Split</name>
+                  <value>1</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+
+          <!-- Enrichissement avec métadonnées source -->
+          <processor>
+            <id>update-stocks-001</id>
+            <name>UpdateStocksAttributes</name>
+            <type>org.apache.nifi.processors.attributes.UpdateAttribute</type>
+            <position><x>50</x><y>500</y></position>
+            <config>
+              <schedulingPeriod>0 sec</schedulingPeriod>
+              <schedulingStrategy>EVENT_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>kafka.topic</name>
+                  <value>cayar_stocks_raw</value>
+                </property>
+                <property>
+                  <name>source.system</name>
+                  <value>CRODT_ISRA</value>
+                </property>
+                <property>
+                  <name>data.type</name>
+                  <value>stocks_halieutiques</value>
+                </property>
+                <property>
+                  <name>ingestion.ts</name>
+                  <value>${now():format('yyyy-MM-dd''T''HH:mm:ss''Z''')}</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+
+          <!-- Publication vers Kafka -->
+          <processor>
+            <id>publish-stocks-001</id>
+            <name>PublishKafka-StocksRaw</name>
+            <type>org.apache.nifi.processors.kafka.pubsub.PublishKafka_2_6</type>
+            <position><x>50</x><y>650</y></position>
+            <config>
+              <schedulingPeriod>0 sec</schedulingPeriod>
+              <schedulingStrategy>EVENT_DRIVEN</schedulingStrategy>
+              <properties>
+                <property>
+                  <name>bootstrap.servers</name>
+                  <value>kafka:9092</value>
+                </property>
+                <property>
+                  <name>topic</name>
+                  <value>cayar_stocks_raw</value>
+                </property>
+                <property>
+                  <name>acks</name>
+                  <value>all</value>
+                </property>
+                <property>
+                  <name>compression.type</name>
+                  <value>gzip</value>
+                </property>
+              </properties>
+            </config>
+          </processor>
+        </processors>
+
+        <connections>
+          <connection>
+            <id>conn-get-convert-stocks</id>
+            <sourceId>get-stocks-001</sourceId>
+            <destinationId>convert-stocks-001</destinationId>
+            <selectedRelationships>
+              <relationship>success</relationship>
+            </selectedRelationships>
+          </connection>
+          <connection>
+            <id>conn-convert-split-stocks</id>
+            <sourceId>convert-stocks-001</sourceId>
+            <destinationId>split-stocks-001</destinationId>
+            <selectedRelationships>
+              <relationship>success</relationship>
+            </selectedRelationships>
+          </connection>
+          <connection>
+            <id>conn-split-update-stocks</id>
+            <sourceId>split-stocks-001</sourceId>
+            <destinationId>update-stocks-001</destinationId>
+            <selectedRelationships>
+              <relationship>splits</relationship>
+            </selectedRelationships>
+          </connection>
+          <connection>
+            <id>conn-update-publish-stocks</id>
+            <sourceId>update-stocks-001</sourceId>
+            <destinationId>publish-stocks-001</destinationId>
+            <selectedRelationships>
+              <relationship>success</relationship>
+            </selectedRelationships>
+          </connection>
+          <connection>
+            <id>conn-publish-stocks-failure</id>
+            <sourceId>publish-stocks-001</sourceId>
+            <destinationId>publish-stocks-001</destinationId>
+            <selectedRelationships>
+              <relationship>failure</relationship>
+            </selectedRelationships>
+            <backPressureDataSizeThreshold>1 GB</backPressureDataSizeThreshold>
+          </connection>
+        </connections>
+      </processGroups>
+
+    </processGroups>
+  </snippet>
+
+</template>

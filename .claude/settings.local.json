@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(curl -s \"https://hub.docker.com/v2/repositories/bitnami/spark/tags/?page_size=20&ordering=last_updated\")",
+      "Bash(python3 -c \"import sys,json; data=json.load\\(sys.stdin\\); [print\\(t['name']\\) for t in data.get\\('results',[]\\)]\")",
+      "PowerShell($response = Invoke-RestMethod -Uri \"https://hub.docker.com/v2/repositories/bitnami/spark/tags/?page_size=20&ordering=last_updated\" -ErrorAction SilentlyContinue; $response.results | Select-Object name, last_updated | Format-Table)",
+      "PowerShell(try { $r = Invoke-WebRequest -Uri \"https://hub.docker.com/v2/repositories/bitnami/spark/tags/?page_size=15&ordering=last_updated\" -UseBasicParsing; \\($r.Content | ConvertFrom-Json\\).results.name } catch { Write-Output \"Erreur: $_\" })",
+      "Bash(docker compose *)",
+      "Bash(docker exec *)",
+      "Bash(.venv/Scripts/python hbase_setup.py localhost 9090)",
+      "Bash(echo \"EXIT_CODE: $?\")",
+      "Bash(Start-Sleep -Seconds 15)",
+      "Bash(Select-Object -First 20)",
+      "PowerShell(docker exec cayar_hbase hbase status 2>&1)",
+      "PowerShell(docker exec cayar_spark_master bash -c \"curl -s --connect-timeout 5 telnet://hbase:9090 2>&1; echo 'exit:' $?\")",
+      "PowerShell(docker exec cayar_spark_master bash -c \"rm -rf /tmp/cayar_meteo_ckpt /tmp/cayar_hbase_alertes_ckpt /tmp/cayar_zones_ckpt /tmp/cayar_hbase_zones_ckpt /tmp/cayar_checkpoints && echo 'Checkpoints supprim�s'\" 2>&1)"
+    ]
+  }
+}
